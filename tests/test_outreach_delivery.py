@@ -79,7 +79,12 @@ class SMTP:
 
     def rcpt(self, recipient):
         self.calls.append("rcpt")
-        return (550 if self.outcome == "recipient_rejected" else 250), b"OK"
+        rejected = (
+            self.outcome == "recipient_rejected"
+            or (self.outcome == "bcc_rejected" and self.calls.count("rcpt") == 2)
+            or (self.outcome == "cc_rejected" and recipient.startswith("colleague"))
+        )
+        return (550 if rejected else 250), b"OK"
 
     def data(self, raw):
         self.calls.append("data")
@@ -114,6 +119,7 @@ def test_explicit_send_records_acceptance_once_and_keeps_thread(
     )
     assert "Vom Mailserver zum Versand angenommen" in client.get("/contacts/1").text
     assert transport.calls.count("data") == 1
+    assert transport.calls.count("rcpt") == 2
     with admin_db.database() as db:
         row = db.execute("SELECT * FROM outreach_deliveries").fetchone()
         raw = row["mime"]
@@ -125,6 +131,7 @@ def test_explicit_send_records_acceptance_once_and_keeps_thread(
         )
     msg = BytesParser(policy=policy.default).parsebytes(raw)
     assert msg["To"] == "recipient@example.test"
+    assert msg["Bcc"] is None
     assert (
         msg["From"] == "sender@example.test" and msg["Reply-To"] == "reply@example.test"
     )
@@ -160,6 +167,7 @@ def test_explicit_send_records_acceptance_once_and_keeps_thread(
         "auth_error",
         "sender_rejected",
         "recipient_rejected",
+        "bcc_rejected",
         "data_rejected",
     ],
 )
@@ -238,6 +246,12 @@ def test_unknown_never_retries_and_locks_mutations(approved, client, transport):
     )
     transport.outcome = "sent"
     assert delivery.send(1, 4, 1) == "sent"
+
+
+def test_rejected_blind_copy_prevents_data_submission(approved, transport):
+    transport.outcome = "bcc_rejected"
+    assert delivery.send(1, 2, 1) == "failed"
+    assert transport.calls.count("data") == 0
 
 
 def test_unknown_can_be_explicitly_confirmed_without_smtp(approved, client, transport):
@@ -565,3 +579,155 @@ def test_sent_message_keeps_ancestors_for_next_followup(approved, client, transp
             "<earlier@example.test>",
             sent["message_id"],
         ]
+
+
+def approve_with_cc(client, token, cc, version=2):
+    return post(
+        client, "/drafts/1/review", token, action="approved", version=version, cc=cc
+    )
+
+
+def test_reviewed_cc_is_visible_and_submitted(approved, client, transport):
+    assert (
+        approve_with_cc(
+            client, approved, "Colleague@Example.test; second@example.test"
+        ).status_code
+        == 200
+    )
+    page = client.get("/review").text
+    assert "CC:</strong> colleague@example.test, second@example.test" in page
+    assert delivery.send(1, 3, 1) == "sent"
+    # Recipient, two CC recipients and the owner's blind copy.
+    assert transport.calls.count("rcpt") == 4
+    with admin_db.database() as db:
+        row = db.execute("SELECT * FROM outreach_deliveries").fetchone()
+        assert row["cc"] == '["colleague@example.test", "second@example.test"]'
+        peers = db.execute(
+            "SELECT peer_addresses FROM messages WHERE draft_id=1"
+        ).fetchone()[0]
+        assert peers == '["recipient@example.test"]'
+    msg = BytesParser(policy=policy.default).parsebytes(row["mime"])
+    assert msg["To"] == "recipient@example.test"
+    assert msg["Cc"] == "colleague@example.test, second@example.test"
+    assert msg["Bcc"] is None
+
+
+def test_cc_is_kept_for_reapproval_but_needs_owner_review(approved, client, transport):
+    assert approve_with_cc(client, approved, "colleague@example.test").status_code == 200
+    post(
+        client,
+        "/drafts",
+        approved,
+        contact_id=1,
+        id=1,
+        version=3,
+        subject="Changed",
+        body="Changed text",
+    )
+    with admin_db.database() as db:
+        row = db.execute("SELECT status,cc FROM drafts").fetchone()
+        assert row["status"] == "draft" and row["cc"] == '["colleague@example.test"]'
+    assert 'value="colleague@example.test"' in client.get("/review").text
+    assert approve_with_cc(client, approved, "", version=4).status_code == 200
+    with admin_db.database() as db:
+        assert db.execute("SELECT cc FROM drafts").fetchone()[0] == "[]"
+
+
+@pytest.mark.parametrize(
+    "cc",
+    [
+        "not-an-address",
+        "recipient@example.test",
+        "other@example.test",
+        ", ".join(f"p{i}@example.test" for i in range(6)),
+    ],
+)
+def test_invalid_cc_blocks_approval(approved, client, cc):
+    with admin_db.database() as db:
+        db.execute(
+            "INSERT INTO contacts(organization,email,created_at,updated_at) VALUES ('Other','other@example.test',?,?)",
+            (admin_db.now(), admin_db.now()),
+        )
+    assert approve_with_cc(client, approved, cc).status_code == 400
+    with admin_db.database() as db:
+        row = db.execute("SELECT version,cc FROM drafts WHERE id=1").fetchone()
+        assert row["version"] == 2 and row["cc"] == "[]"
+
+
+def test_cc_assigned_to_other_contact_after_approval_blocks_send(
+    approved, client, transport
+):
+    assert approve_with_cc(client, approved, "colleague@example.test").status_code == 200
+    with admin_db.database() as db:
+        db.execute(
+            "INSERT INTO contacts(organization,email,created_at,updated_at) VALUES ('Other','colleague@example.test',?,?)",
+            (admin_db.now(), admin_db.now()),
+        )
+    assert post(client, "/drafts/1/export", approved, version=3).status_code == 409
+    with pytest.raises(delivery.DeliveryError):
+        delivery.send(1, 3, 1)
+    assert "connect" not in transport.calls
+
+
+def test_rejected_cc_prevents_data_submission(approved, client, transport):
+    assert approve_with_cc(client, approved, "colleague@example.test").status_code == 200
+    transport.outcome = "cc_rejected"
+    assert delivery.send(1, 3, 1) == "failed"
+    assert transport.calls.count("data") == 0
+    with admin_db.database() as db:
+        assert "CC-Empfänger" in db.execute("SELECT note FROM outreach_deliveries").fetchone()[0]
+
+
+def test_export_contains_reviewed_cc(approved, client):
+    assert approve_with_cc(client, approved, "colleague@example.test").status_code == 200
+    response = post(client, "/drafts/1/export", approved, version=3)
+    msg = BytesParser(policy=policy.default).parsebytes(response.content)
+    assert msg["To"] == "recipient@example.test"
+    assert msg["Cc"] == "colleague@example.test"
+
+
+def test_send_and_reject_return_to_top_of_draft_list(approved, client, transport):
+    response = client.post(
+        "/drafts/1/send",
+        headers={"Origin": "https://admin.thegreatlogout.org"},
+        data={"csrf": approved, "version": 2, "confirm": "send"},
+        follow_redirects=False,
+    )
+    assert response.headers["location"] == "/review?sent=1#drafts"
+    page = client.get("/review?sent=1").text
+    assert "vom Mailserver zum Versand angenommen" in page
+    assert 'href="/contacts/1#delivery-1"' in page
+    with admin_db.database() as db:
+        db.execute(
+            "INSERT INTO drafts(contact_id,subject,body,created_at,updated_at) VALUES (1,'Next','Text',?,?)",
+            (admin_db.now(), admin_db.now()),
+        )
+    response = client.post(
+        "/drafts/2/review",
+        headers={"Origin": "https://admin.thegreatlogout.org"},
+        data={"csrf": approved, "version": 1, "action": "rejected"},
+        follow_redirects=False,
+    )
+    assert response.headers["location"] == "/review?rejected=2#drafts"
+    assert "abgelehnt." in client.get("/review?rejected=2").text
+    with admin_db.database() as db:
+        db.execute(
+            "INSERT INTO drafts(contact_id,subject,body,created_at,updated_at) VALUES (1,'Later','Text',?,?)",
+            (admin_db.now(), admin_db.now()),
+        )
+    response = client.post(
+        "/drafts/3/review",
+        headers={"Origin": "https://admin.thegreatlogout.org"},
+        data={
+            "csrf": approved,
+            "version": 1,
+            "action": "deferred",
+            "deferred_until": "2099-01-15",
+        },
+        follow_redirects=False,
+    )
+    assert response.headers["location"] == "/review?deferred=3#drafts"
+    assert "zurückgestellt bis 15.01.2099." in client.get("/review?deferred=3").text
+    # Unrelated or mismatched ids never produce a notice.
+    assert "abgelehnt." not in client.get("/review?rejected=1").text
+    assert "angenommen." not in client.get("/review?sent=abc").text

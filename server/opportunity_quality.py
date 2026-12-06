@@ -16,13 +16,13 @@ bewusstem öffentlichem Ausstieg oder einer konkreten relevanten Initiative. 2 =
 contact_fit (0-3): 3 = belegter verantwortlicher Akteur/Autor und klarer Empfängerbezug,
 2 = belegte passende Zuständigkeit, 1 = nur ein allgemeines Organisationspostfach ohne klare Zuständigkeit,
 0 = kein belastbarer Empfängerbezug. Bekanntheit und Reichweite geben keine Zusatzpunkte.
-opening_fit (0-3): 3 = konkreter belegter Anknüpfungspunkt mit plausibler Frage/Beitrag und Nutzen für
+opening_fit (0-3): 3 = konkreter belegter Anknüpfungspunkt mit plausibler Einladung oder einem Beitrag und Nutzen für
 beide Seiten, 2 = natürlicher, spezifischer Gesprächseinstieg, 1 = nur Themenähnlichkeit oder allgemeine
 Bitte um Feedback, 0 = konstruierter Vorwand. Eine Veranstaltung oder Publikation allein genügt nicht.
 Eine Einladung zu einem bereits abgeschlossenen Call, ein ungefragter Werbepitch, Instrumentalisierung
 persönlicher Belastungen oder künstlich konstruierte Zusammenarbeit sind kein tragfähiger Einstieg.
 reason nennt den stärksten Bezug UND die wichtigste Einschränkung kurz auf Deutsch.
-startpoint ist eine konkrete natürliche Einstiegsfrage oder ein Beitrag auf Deutsch, sonst leer.
+startpoint ist ein konkreter natürlicher Gesprächseinstieg oder Beitrag auf Deutsch, sonst leer.
 source_quote ist ein kurzer wörtlicher Beleg aus dem bereitgestellten Quellentext, sonst leer.
 Keine Fakten aus früheren KI-Begründungen als bewiesen übernehmen. Fehlende Belege senken die Bewertung.
 """

@@ -1,5 +1,46 @@
 # Assisted outreach and recovery
 
+## Guarded autonomous delivery (10 November 2026)
+
+The existing five-minute outreach worker now removes unsent drafts whose current
+editorial verdict is `no_fit` or `needs_review`, or whose occasion is held or dismissed. It keeps
+the dismissed source identity to prevent rediscovery and leaves sent messages
+and delivery records untouched. A private SQLite backup preceded the first
+cleanup; six unsent drafts were removed, nine remained, and all eleven recorded
+sends were preserved.
+
+The optional `OUTREACH_AUTONOMOUS_SEND_ENABLED=1` path is not active in production.
+It additionally requires direct SMTP delivery to be configured and a row in
+`outreach_send_authorizations` for each recipient, with a documented basis and
+nonempty evidence reference. `contacts.permission=allowed` or `existing` alone
+is not evidence of consent. Before each send, the worker reviews the current
+draft, rereads and grades the public occasion, checks its date and recipient,
+records a distinct automated approval, and uses the existing single-attempt
+SMTP claim. An unknown or interrupted result is never automatically retried.
+No authorization rows have been created by this change.
+
+`OUTREACH_BCC` may specify the owner's mailbox. Without it, SMTP uses the
+configured IMAP identity, then the sender address. A valid blind-copy address
+is required for direct-send availability. The blind copy is an SMTP envelope
+recipient; the MIME message has no visible Bcc header. If the copy recipient is
+rejected, the message body is not submitted to SMTP.
+
+For edge cases, the owner's approval form accepts up to five CC addresses per
+draft. They are reviewed together with the recipient and text, shown in a
+visible Cc header, and submitted as SMTP recipients; a rejected CC recipient
+stops the submission. Addresses assigned to another contact are refused, and
+the check is repeated before SMTP and export. CC addresses are not added to
+`contact_addresses` or the message's peer addresses, so they never widen mail
+import scope. The autopilot never approves a draft that carries a CC list.
+
+The campaign's public professional addresses are useful contact evidence but
+do not themselves establish permission for an unsolicited campaign pitch.
+Autonomous delivery stays disabled until a recipient-specific basis has been
+documented and reviewed.
+Up to three unresolved official-address searches are retried on a later day
+when the shared AI budget resets. No address is guessed or filled from an
+unverified source; drafts without an address remain unsent.
+
 ## German and English editorial loop (13 October 2026)
 
 Generation uses `server.draft_editor`: draft, independent critique,
