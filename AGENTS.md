@@ -29,10 +29,11 @@ structurally critical without sounding bureaucratic or promotional.
 - The campaign owns its login, analytics key, mailbox sync and backup timer.
   Automatic outreach sending stays disabled until separately configured.
 - Postmark is the only external transactional-email service.
-- `server.outreach` researches public sources and prepares review-only drafts through
-  the OpenAI Responses API. `server.outreach_delivery` adds explicitly clicked SMTP
-  submission of approved drafts through the existing mailbox. No timer sends
-  outreach, and ambiguous submissions must never be retried automatically. Never treat a job,
+- `server.outreach` researches public sources and prepares drafts through
+  the OpenAI Responses API. `server.outreach_delivery` submits approved drafts
+  through the existing mailbox. Autonomous sending is disabled in production and
+  requires separate activation plus a documented send basis per contact.
+  Ambiguous submissions must never be retried automatically. Never treat a job,
   draft, approval or export as a real send. Existing assigned mail history is
   sufficient address evidence; recipient and message are reviewed together.
   `server.mail_threads` preserves the selected conversation and subject for replies;
@@ -41,6 +42,11 @@ structurally critical without sounding bureaucratic or promotional.
   relevant responsibility and a source-backed conversation opening. Held occasions
   cannot be prepared, approved, exported or sent. Newness and reach never override
   weak fit. Writing normalization preserves required capitalization after greetings.
+- `server.outreach_autopilot` removes unsent drafts with a current no-fit,
+  unresolved editorial review or held
+  assessment. Its disabled send path rechecks the source, text, recipient and
+  per-contact authorization before SMTP. The owner's mailbox receives a blind
+  copy through the SMTP envelope, without a visible Bcc header.
 - `server.discovery` searches public themes independently of existing contacts and
   creates source-backed contacts with unknown permission. Existing contacts are
   matched locally afterward. Discovery never expands the IMAP import scope.

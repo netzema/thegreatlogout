@@ -82,7 +82,8 @@ def rewrite(did, *, candidate=None, expected_version=None, include_english=False
         f" Überarbeite einen bestehenden {'deutschen' if language == 'de' else 'englischen'} Entwurf. Der alte Text ist Rohmaterial, "
         "kein Stilvorbild und kein Beleg für Fakten oder Angebote. Bei einem zurückgestellten "
         "Anlass gilt die bestehende Sperre unverändert. Erfinde keine Verbindung, um einen "
-        "Text zu retten. Prüfe den konkreten Grund für eine Antwort."
+        "Text zu retten. Prüfe, ob der Schluss das tatsächliche Anliegen klar und "
+        "freundlich ausdrückt, ohne eine beiläufige Rückfrage anzuhängen."
     )
     outcome = draft_editor.run(
         "rewrite:"

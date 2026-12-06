@@ -19,7 +19,7 @@
 {% else %}{% if direct_send_available is defined %}<p>Direkter Versand ist noch nicht aktiviert.</p>{% endif %}<p>Nächster Schritt: Mailentwurf herunterladen, im Mailprogramm öffnen und dort senden. Danach unten den tatsächlichen Versand bestätigen.</p>{% endif %}</div>
 {% if delivery and delivery.status=='failed' %}<p class="notice" role="alert">{{ delivery.note }}</p>{% endif %}
 {% if direct_send_available is defined and direct_send_available %}
-<p><strong>Von:</strong> {{ direct_sender }}<br><strong>An:</strong> {{ d.approved_recipient }}<br><strong>Antworten an:</strong> {{ direct_reply_to }}</p>
+<p><strong>Von:</strong> {{ direct_sender }}<br><strong>An:</strong> {{ d.approved_recipient }}<br>{% if d.cc %}<strong>CC:</strong> {{ d.cc|join(', ') }}<br>{% endif %}<strong>Antworten an:</strong> {{ direct_reply_to }}</p>
 <form method="post" action="/drafts/{{ d.id }}/send"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ d.version }}"><button name="confirm" value="send">Jetzt senden</button></form>
 <details><summary>Alternativ im Mailprogramm senden</summary>
 {% endif %}

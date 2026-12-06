@@ -21,11 +21,51 @@ from server.contact_history import valid_address
 from server.outreach import eligible
 
 
+MAX_CC = 5
+
+
 class DeliveryError(Exception):
     """Contains only a fixed, safe explanation for the admin interface."""
 
 
+def stored_cc(value):
+    try:
+        addresses = json.loads(value or "[]")
+    except ValueError:
+        return []
+    return [a for a in addresses if isinstance(a, str)] if isinstance(addresses, list) else []
+
+
+def parse_cc(text):
+    """Owner input for rare cases; separators are commas, semicolons or whitespace."""
+    addresses = []
+    for part in text.replace(";", ",").replace("\n", ",").split(","):
+        for address in part.split():
+            address = address.strip().lower()
+            if address and address not in addresses:
+                addresses.append(address)
+    return addresses
+
+
+def cc_problem(db, contact_id, recipient, cc):
+    """CC never reaches an address that belongs to another contact."""
+    if len(cc) > MAX_CC:
+        return f"Höchstens {MAX_CC} CC-Empfänger pro Nachricht."
+    for address in cc:
+        if not valid_address(address):
+            return "Eine CC-Adresse ist ungültig."
+        if address == recipient.lower():
+            return "Der Empfänger steht bereits in „An“."
+        if db.execute(
+            "SELECT id FROM contacts WHERE lower(email)=? AND id!=? UNION SELECT contact_id FROM contact_addresses WHERE address=? AND contact_id!=?",
+            (address, contact_id, address, contact_id),
+        ).fetchone():
+            return "Eine CC-Adresse gehört zu einem anderen Kontakt."
+    return None
+
+
 def configuration():
+    mailbox = os.getenv("OUTREACH_IMAP_USER", "")
     return {
         "host": os.getenv("OUTREACH_SMTP_HOST", "smtp.mailbox.org"),
         "port": os.getenv("OUTREACH_SMTP_PORT", "587"),
@@ -35,6 +75,7 @@ def configuration():
         ),
         "sender": os.getenv("OUTREACH_FROM", ""),
         "reply_to": os.getenv("OUTREACH_REPLY_TO", ""),
+        "bcc": os.getenv("OUTREACH_BCC", mailbox or os.getenv("OUTREACH_FROM", "")),
     }
 
 
@@ -46,6 +87,7 @@ def available():
         and cfg["port"] in {"465", "587"}
         and valid_address(cfg["sender"])
         and valid_address(cfg["reply_to"])
+        and valid_address(cfg["bcc"])
     )
 
 
@@ -92,6 +134,11 @@ def require_approved(db, did, version):
     ).fetchone()
     if conflict:
         raise DeliveryError("Empfängeradresse ist einem anderen Kontakt zugeordnet.")
+    problem = cc_problem(
+        db, contact["id"], draft["approved_recipient"], stored_cc(draft["cc"])
+    )
+    if problem:
+        raise DeliveryError(problem + " Erneute Prüfung erforderlich.")
     return draft
 
 
@@ -99,6 +146,8 @@ def render_message(db, draft, cfg):
     message = EmailMessage(policy=policy.SMTP)
     message["From"] = cfg["sender"]
     message["To"] = draft["approved_recipient"]
+    if stored_cc(draft["cc"]):
+        message["Cc"] = ", ".join(stored_cc(draft["cc"]))
     message["Reply-To"] = cfg["reply_to"]
     message["Subject"] = draft["subject"]
     message["Date"] = format_datetime(datetime.now(UTC))
@@ -143,11 +192,11 @@ def claim(did, version, uid):
         raw = message.as_bytes()
         db.execute(
             """INSERT INTO outreach_deliveries
-            (draft_id,draft_version,user_id,status,message_id,mime,recipient,sender,created_at,updated_at)
-            VALUES (?,?,?,'sending',?,?,?,?,?,?) ON CONFLICT(draft_id) DO UPDATE SET
+            (draft_id,draft_version,user_id,status,message_id,mime,recipient,cc,sender,created_at,updated_at)
+            VALUES (?,?,?,'sending',?,?,?,?,?,?,?) ON CONFLICT(draft_id) DO UPDATE SET
             draft_version=excluded.draft_version,user_id=excluded.user_id,status='sending',
             message_id=excluded.message_id,mime=excluded.mime,recipient=excluded.recipient,
-            sender=excluded.sender,updated_at=excluded.updated_at,accepted_at=NULL,
+            cc=excluded.cc,sender=excluded.sender,updated_at=excluded.updated_at,accepted_at=NULL,
             attempts=outreach_deliveries.attempts+1,note='',archive_status='pending'""",
             (
                 did,
@@ -156,6 +205,7 @@ def claim(did, version, uid):
                 message["Message-ID"],
                 raw,
                 draft["approved_recipient"],
+                json.dumps(stored_cc(draft["cc"])),
                 cfg["sender"],
                 storage.now(),
                 storage.now(),
@@ -200,6 +250,22 @@ def submit(row):
                 "failed",
                 "Der Mailserver hat den Empfänger abgelehnt. Es wurde nichts versendet.",
             )
+        cc = stored_cc(row["cc"])
+        for address in cc:
+            code, _ = smtp.rcpt(address)
+            if code not in {250, 251}:
+                return (
+                    "failed",
+                    "Der Mailserver hat einen CC-Empfänger abgelehnt. Es wurde nichts versendet.",
+                )
+        bcc = cfg["bcc"]
+        if bcc.lower() not in {row["recipient"].lower(), *cc}:
+            code, _ = smtp.rcpt(bcc)
+            if code not in {250, 251}:
+                return (
+                    "failed",
+                    "Der Mailserver hat die Blindkopie abgelehnt. Es wurde nichts versendet.",
+                )
         with storage.database() as db:
             require_approved(db, row["draft_id"], row["draft_version"])
         data_started = True

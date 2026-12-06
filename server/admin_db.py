@@ -169,7 +169,9 @@ def ensure_schema(path=None):
                 ("editorial_status", "TEXT NOT NULL DEFAULT ''"),
                 ("editorial_report", "TEXT NOT NULL DEFAULT '{}'"),
                 ("editorial_version", "INTEGER NOT NULL DEFAULT 0"),
+                ("cc", "TEXT NOT NULL DEFAULT '[]'"),
             ],
+            "outreach_deliveries": [("cc", "TEXT NOT NULL DEFAULT '[]'")],
             "opportunities": [
                 ("quality_tier", "TEXT NOT NULL DEFAULT 'unassessed'"),
                 ("quality_json", "TEXT NOT NULL DEFAULT '{}'"),
@@ -206,6 +208,10 @@ def ensure_schema(path=None):
             output_tokens INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS contact_address_issues (
             contact_id INTEGER PRIMARY KEY REFERENCES contacts(id), reason TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS outreach_send_authorizations (
+            contact_id INTEGER PRIMARY KEY REFERENCES contacts(id),
+            basis TEXT NOT NULL CHECK(basis IN ('consent','statutory_exception')),
+            evidence_ref TEXT NOT NULL, recorded_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS draft_revisions (
             id INTEGER PRIMARY KEY, draft_id INTEGER NOT NULL REFERENCES drafts(id),
             version INTEGER NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL,

@@ -494,6 +494,7 @@ def review(request: Request):
         drafts = [
             dict(
                 d,
+                cc=outreach_delivery.stored_cc(d["cc"]),
                 editorial=preparation.editorial_summary(d),
                 quality=assessments.get(
                     d["opportunity_id"],
@@ -536,9 +537,20 @@ def review(request: Request):
         replies = db.execute("""SELECT messages.*,contacts.organization FROM messages
             JOIN contacts ON contacts.id=messages.contact_id WHERE direction='inbound'
             AND matched=1 AND automated=0 AND reviewed_at IS NULL ORDER BY occurred_at DESC""").fetchall()
+        outcome = None
+        for kind in ("sent", "rejected", "deferred"):
+            value = request.query_params.get(kind, "")
+            if value.isdigit():
+                done = db.execute(
+                    "SELECT drafts.id,drafts.contact_id,drafts.deferred_until,contacts.organization FROM drafts JOIN contacts ON contacts.id=drafts.contact_id WHERE drafts.id=? AND drafts.status=?",
+                    (int(value), kind),
+                ).fetchone()
+                if done:
+                    outcome = dict(done, kind=kind)
     return render(
         request,
         "review.html",
+        outcome=outcome,
         drafts=drafts,
         unmatched=unmatched,
         contacts=contacts_list,
@@ -604,6 +616,12 @@ async def decide(request: Request, draft_id: int):
             ).fetchone()
             if conflict:
                 raise HTTPException(409, "Adresse gehört zu einem anderen Kontakt.")
+            # CC is reviewed together with recipient and text, never added later.
+            cc = outreach_delivery.parse_cc(field(data, "cc", 1500))
+            problem = outreach_delivery.cc_problem(db, recipient["id"], approved_email, cc)
+            if problem:
+                raise HTTPException(400, problem)
+            db.execute("UPDATE drafts SET cc=? WHERE id=?", (json.dumps(cc), draft_id))
             if approved_email != recipient["email"]:
                 db.execute(
                     "UPDATE drafts SET status='draft',version=version+1,review_at=NULL WHERE contact_id=? AND status='approved' AND id!=?",
@@ -627,6 +645,9 @@ async def decide(request: Request, draft_id: int):
             "INSERT INTO reviews (draft_id,user_id,action,note,created_at) VALUES (?,?,?,?,?)",
             (draft_id, request.state.user["id"], action, note, storage.now()),
         )
+    if action in {"rejected", "deferred"}:
+        # Continue with the next open draft instead of the archived card.
+        return redirect(f"/review?{action}={draft_id}#drafts")
     return redirect(f"/review#draft-{draft_id}")
 
 
@@ -648,7 +669,7 @@ async def send_draft(request: Request, draft_id: int):
             "SELECT contact_id,status FROM drafts WHERE id=?", (draft_id,)
         ).fetchone()
     if draft and draft["status"] == "sent":
-        return redirect(f"/contacts/{draft['contact_id']}?delivery={draft_id}")
+        return redirect(f"/review?sent={draft_id}#drafts")
     return redirect(f"/review#draft-{draft_id}")
 
 
@@ -717,8 +738,14 @@ async def export_draft(request: Request, draft_id: int):
             or not outreach.eligible(db, recipient["id"])
         ):
             raise HTTPException(400, "Versandberechtigung fehlt.")
+        cc = outreach_delivery.stored_cc(row["cc"])
+        problem = outreach_delivery.cc_problem(db, recipient["id"], recipient["email"], cc)
+        if problem:
+            raise HTTPException(409, problem + " Erneute Prüfung erforderlich.")
     message = EmailMessage()
     message["To"] = recipient["email"]
+    if cc:
+        message["Cc"] = ", ".join(cc)
     message["Subject"] = row["subject"]
     message["X-Unsent"] = "1"
     message["Message-ID"] = (

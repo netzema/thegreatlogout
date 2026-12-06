@@ -41,7 +41,9 @@
 <summary>Freigabe ändern oder zurückstellen</summary>{% endif %}<form method="post" action="/drafts/{{ d.id }}/review">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="hidden" name="version" value="{{ d.version }}">{% if assisted_workflow is defined %}<label>Empfänger für diesen Entwurf<input type="email" name="recipient" value="{{ d.email }}" maxlength="254">
-</label>{% if d.permission=='unknown' %}<label class="check">
+</label><label>CC (optional, nur für Sonderfälle)<input name="cc" value="{{ d.cc|join(', ') }}" maxlength="1500" placeholder="weitere@beispiel.org">
+</label>
+<p class="muted">Mehrere Adressen mit Komma trennen. Alle CC-Empfänger sehen einander und den Empfänger.</p>{% if d.permission=='unknown' %}<label class="check">
 <input type="checkbox" name="contact_review" value="confirmed"> Kontaktaufnahme mit diesem Empfänger im Rahmen dieser Nachricht bestätigen</label>{% elif d.permission=='blocked' %}<p class="notice error">Kontakt gesperrt. Keine Freigabe möglich.</p>{% endif %}<details>
 <summary>Notiz & Wiedervorlage (optional)</summary>
 <label>Bei „Später“ wieder vorlegen am<input type="date" name="deferred_until" value="{{ d.deferred_until }}">
